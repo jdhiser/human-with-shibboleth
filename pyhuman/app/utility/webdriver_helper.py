@@ -35,15 +35,38 @@ DRIVER_NAME = 'ChromeWebDriver'
 # Read the marker file rather than the environment: pyhuman is launched from
 # a non-interactive context that does not source /etc/profile.d.
 def _offline_base():
+    """
+    The package store's base URL, or "" when this is an online deploy.
+
+    PREP writes the marker in a different place on each OS:
+    /etc/profile.d/castle-offline.sh on Linux, C:\\ProgramData\\castle\\offline.txt
+    on Windows. Reading only the Linux one made every offline check here a
+    no-op on Windows, so the browser workflows went to the internet for a
+    chromedriver and died with
+
+      Get LATEST chromedriver version for google-chrome
+      Error could not load workflow browse_iis.py: Could not reach host.
+      Are you offline?
+
+    The environment is read first because pyhuman is launched from a
+    non-interactive context that does not source /etc/profile.d.
+    """
     base = (os.environ.get('CASTLE_OFFLINE_BASE') or '').strip()
+    if base:
+        return base.rstrip('/')
+    try:
+        with open('/etc/profile.d/castle-offline.sh') as fh:
+            for line in fh:
+                if line.startswith('export CASTLE_OFFLINE_BASE='):
+                    base = line.split('=', 1)[1].strip().strip('"').strip("'")
+    except OSError:
+        pass
     if not base:
         try:
-            with open('/etc/profile.d/castle-offline.sh') as fh:
-                for line in fh:
-                    if line.startswith('export CASTLE_OFFLINE_BASE='):
-                        base = line.split('=', 1)[1].strip().strip('"').strip("'")
+            with open(r'C:\ProgramData\castle\offline.txt') as fh:
+                base = fh.read().strip()
         except OSError:
-            base = ''
+            pass
     return base.rstrip('/')
 
 

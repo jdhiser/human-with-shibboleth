@@ -18,15 +18,38 @@ WORKFLOW_DESCRIPTION = 'Pick a random piece of software, download it, install pr
 # launched from a non-interactive context that does not source
 # /etc/profile.d.
 def _offline_base():
+    """
+    The package store's base URL, or "" when this is an online deploy.
+
+    PREP writes the marker in a different place on each OS:
+    /etc/profile.d/castle-offline.sh on Linux, C:\\ProgramData\\castle\\offline.txt
+    on Windows. Reading only the Linux one made every offline check here a
+    no-op on Windows, so the browser workflows went to the internet for a
+    chromedriver and died with
+
+      Get LATEST chromedriver version for google-chrome
+      Error could not load workflow browse_iis.py: Could not reach host.
+      Are you offline?
+
+    The environment is read first because pyhuman is launched from a
+    non-interactive context that does not source /etc/profile.d.
+    """
     base = (os.environ.get('CASTLE_OFFLINE_BASE') or '').strip()
+    if base:
+        return base.rstrip('/')
+    try:
+        with open('/etc/profile.d/castle-offline.sh') as fh:
+            for line in fh:
+                if line.startswith('export CASTLE_OFFLINE_BASE='):
+                    base = line.split('=', 1)[1].strip().strip('"').strip("'")
+    except OSError:
+        pass
     if not base:
         try:
-            with open('/etc/profile.d/castle-offline.sh') as fh:
-                for line in fh:
-                    if line.startswith('export CASTLE_OFFLINE_BASE='):
-                        base = line.split('=', 1)[1].strip().strip('"').strip("'")
+            with open(r'C:\ProgramData\castle\offline.txt') as fh:
+                base = fh.read().strip()
         except OSError:
-            base = ''
+            pass
     return base.rstrip('/')
 
 
@@ -282,8 +305,26 @@ class BuildSoftware(MetricWorkflow):
         try:
             # for testing a particular software build.
             # chosen_projects = [ software_projects[10] ]
+            # Offline: only projects whose BUILD can run without the
+            # network. The store carries every project's source, which gets
+            # micro and neovim as far as compiling and no further -- micro's
+            # `make` runs `go build`, which resolves modules from
+            # proxy.golang.org, and neovim's `make` runs its deps target,
+            # which downloads third-party sources:
+            #
+            #   Failed to connect to github.com port 443 after 132424 ms
+            #   ninja: build stopped: subcommand failed.
+            #
+            # Dropping them offline rather than vendoring two toolchains'
+            # dependency trees, the same call already made for the workflows
+            # that browse the public web.
+            projects = software_projects
+            if _offline_base():
+                projects = [g for g in software_projects
+                            if not any(n in g[0]["command"]
+                                       for n in ("micro", "neovim"))]
             chosen_projects = random.sample(
-                software_projects, k=random.randint(1, 2))
+                projects, k=random.randint(1, min(2, len(projects))))
             for task_group in chosen_projects:
                 run_shell_commands_with_checks(
                     shell, task_group, step_logger=self)
