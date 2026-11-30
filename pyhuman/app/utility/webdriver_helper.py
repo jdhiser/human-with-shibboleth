@@ -3,6 +3,7 @@ import getpass
 import re
 import shutil
 import socket
+import tempfile
 import subprocess
 import urllib.request
 import zipfile
@@ -112,7 +113,16 @@ def _internal_bypass_list():
 
 
 def _chrome_major():
-    """Major version of the installed Chrome, or None."""
+    """
+    Major version of the installed Chrome, or None.
+
+    Two ways, because the hosts differ. On Linux the binary answers
+    --version. On Windows it does not print anything, so read the version
+    from the directory Chrome keeps beside chrome.exe -- the installer
+    creates Application/<full version>/ next to it. Asking only the Linux
+    way reported "no Chrome found" on win10-fin, where Chrome was installed
+    and working.
+    """
     for exe in ('google-chrome', 'google-chrome-stable', 'chromium'):
         try:
             out = subprocess.run([exe, '--version'], capture_output=True,
@@ -122,6 +132,18 @@ def _chrome_major():
         m = re.search(r'(\d+)\.', out or '')
         if m:
             return m.group(1)
+
+    import glob
+    for root in (r'C:\Program Files\Google\Chrome\Application',
+                 r'C:\Program Files (x86)\Google\Chrome\Application'):
+        versions = []
+        for d in glob.glob(os.path.join(root, '*')):
+            name = os.path.basename(d)
+            if os.path.isdir(d) and re.match(r'^\d+(\.\d+)+$', name):
+                versions.append(name)
+        if versions:
+            newest = max(versions, key=lambda v: [int(x) for x in v.split('.')])
+            return newest.split('.')[0]
     return None
 
 
@@ -147,11 +169,19 @@ def offline_chromedriver():
     if not major:
         raise RuntimeError("offline: no Chrome found, cannot pick a chromedriver")
 
-    cached = os.path.join('/tmp', f'castle-chromedriver-{major}', 'chromedriver')
-    if os.path.isfile(cached) and os.access(cached, os.X_OK):
+    # Platform matters twice: which archive to ask the store for, and what
+    # the binary inside is called. The first version hardcoded linux64 and
+    # 'chromedriver', which cannot work on the Windows hosts that run these
+    # workflows in CI.
+    windows = os.name == 'nt'
+    plat = 'win64' if windows else 'linux64'
+    exe = 'chromedriver.exe' if windows else 'chromedriver'
+    cachedir = os.path.join(tempfile.gettempdir(), f'castle-chromedriver-{major}')
+    cached = os.path.join(cachedir, exe)
+    if os.path.isfile(cached) and (windows or os.access(cached, os.X_OK)):
         return cached
 
-    url = f'{base}/files/chromedriver/chromedriver-{major}-linux64.zip'
+    url = f'{base}/files/chromedriver/chromedriver-{major}-{plat}.zip'
     dest_dir = os.path.dirname(cached)
     os.makedirs(dest_dir, exist_ok=True)
     tmp_zip = os.path.join(dest_dir, 'chromedriver.zip')
@@ -163,10 +193,11 @@ def offline_chromedriver():
             f"({url}): {exc}. Add it to manifest.yaml under files/.") from exc
 
     with zipfile.ZipFile(tmp_zip) as z:
-        member = next(n for n in z.namelist() if n.endswith('/chromedriver'))
+        member = next(n for n in z.namelist() if n.endswith('/' + exe))
         with z.open(member) as src, open(cached, 'wb') as dst:
             shutil.copyfileobj(src, dst)
-    os.chmod(cached, 0o755)
+    if not windows:
+        os.chmod(cached, 0o755)
     os.remove(tmp_zip)
     return cached
 
