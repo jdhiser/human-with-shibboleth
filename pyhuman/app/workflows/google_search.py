@@ -99,23 +99,38 @@ class GoogleSearch(MetricWorkflow):
             self._navigate_webpage()
 
         except Exception as e:
-            print('Error performing google search %s: %s' %
-                  (random_search.rstrip(), e))
             # Say WHERE it failed, not just that it did. Diagnosing the search
             # path previously meant guessing between "the results selector no
             # longer matches" and "Google served its /sorry bot-check page",
             # because neither the URL nor the title was ever recorded -- the
             # exception alone cannot tell them apart.
+            blocked = self._looks_like_bot_check()
             try:
                 drv = self.driver.driver
-                url = drv.current_url
-                print('At url  : %s' % url[:200])
+                print('At url  : %s' % drv.current_url[:200])
                 print('At title: %s' % (drv.title or '')[:120])
-                blocked = '/sorry' in url or 'unusual traffic' in \
-                    drv.find_element(By.TAG_NAME, 'body').text.lower()
-                print('Looks like a bot-check page: %s' % blocked)
             except Exception as diag:
                 print('(could not capture page context: %s)' % str(diag)[:100])
+            print('Looks like a bot-check page: %s' % blocked)
+
+            # A bot check is an environment condition, not a defect in this
+            # workflow, so it must not be reported as an error: every code
+            # path here -- the search-term branch, its "I'm Feeling Lucky"
+            # fallback, and the lucky branch itself -- ends in a wait for
+            # result elements that an interstitial never renders, so once
+            # Google decides to challenge this network EVERY attempt raises.
+            # Reporting that as a failure stopped a 20-run air-gap campaign
+            # four times running, on two different clouds and egress
+            # addresses, while the deployment under test was entirely
+            # healthy. Skip instead, and say so loudly enough that a real
+            # regression is still visible in the log.
+            if blocked:
+                print('.... SKIP: Google served its bot check, so this '
+                      'workflow could not run; not counting it as a failure')
+                return False
+
+            print('Error performing google search %s: %s' %
+                  (random_search.rstrip(), e))
             print('At:')
             print(e)
             print(traceback.format_exc())
