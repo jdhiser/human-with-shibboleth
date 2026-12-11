@@ -86,29 +86,13 @@ class MoodleBrowse(MetricWorkflow):
                 i += 1
 
     def _dump_page_state(self, label):
+        """Delegate to MetricWorkflow.dump_page_state.
+
+        Kept as a thin alias so the existing call sites and their
+        "[dashboard-miss]" labels stay unchanged; the implementation moved to
+        the base class so every browser workflow gets it, not just this one.
         """
-        Emit current URL + a tail of body text + title to stdout, so a
-        failed-iter log can be inspected later without needing a live
-        browser session. The Moodle/Shibboleth flow has a few states
-        (login form, IdP redirect, error page, logged-in dashboard)
-        whose body content is the only way to tell them apart.
-        """
-        try:
-            cur_url = self.driver.driver.current_url
-        except Exception:
-            cur_url = "<unavailable>"
-        try:
-            title = self.driver.driver.title
-        except Exception:
-            title = "<unavailable>"
-        try:
-            body_text = self.driver.driver.find_element(By.TAG_NAME, "body").text
-        except Exception:
-            body_text = "<no body>"
-        snippet = (body_text or "")[:1200].replace("\n", " | ")
-        print(f"... [{label}] url={cur_url}")
-        print(f"... [{label}] title={title!r}")
-        print(f"... [{label}] body[:1200]={snippet!r}")
+        self.dump_page_state(label)
 
     def shib_sign_in(self) -> bool:
 

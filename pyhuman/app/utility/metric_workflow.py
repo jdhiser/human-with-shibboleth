@@ -26,6 +26,57 @@ class MetricWorkflow(BaseWorkflow):
         super().__init__(name=name, description=description, driver=driver)
         self.integrity = 1
 
+    def dump_page_state(self, label):
+        """
+        Emit the browser's current URL, title and a body excerpt to stdout.
+
+        Lives on the base class because the body text is routinely the ONLY
+        thing that names a failure's cause, and a workflow that raises without
+        it is undiagnosable once the deployment is torn down.
+
+        On 2026-12-11 run 9 of the air-gap campaign failed browse_shibboleth
+        and moodle together. Moodle called this and printed
+
+            [dashboard-miss] body="Login Failure: Pool is empty and
+             connection creation failed | Username | Password | ..."
+
+        which identified a transient LDAP connect failure on the IdP in one
+        line. browse_shibboleth hit the SAME error page, had no equivalent,
+        and reported only
+
+            NoSuchElementException: no such element: {"method":"xpath",
+             "selector":"/html/body/p"}
+
+        -- i.e. it was parsing the error page and said nothing about it. The
+        deployment was gone before the difference could be made up.
+
+        Everything is best-effort: a diagnostic that raises while explaining a
+        failure just replaces one mystery with another.
+        """
+        drv = getattr(getattr(self, "driver", None), "driver", None)
+        if drv is None:
+            print(f"... [{label}] no browser session to inspect")
+            return
+        try:
+            cur_url = drv.current_url
+        except Exception:
+            cur_url = "<unavailable>"
+        try:
+            title = drv.title
+        except Exception:
+            title = "<unavailable>"
+        try:
+            # Import locally: the base class must not require selenium for
+            # workflows that never open a browser.
+            from selenium.webdriver.common.by import By
+            body_text = drv.find_element(By.TAG_NAME, "body").text
+        except Exception:
+            body_text = "<no body>"
+        snippet = (body_text or "")[:1200].replace("\n", " | ")
+        print(f"... [{label}] url={cur_url}")
+        print(f"... [{label}] title={title!r}")
+        print(f"... [{label}] body[:1200]={snippet!r}")
+
     def _log(self, message, step_name, status, integrity):
         """
         Log a workflow or workflow step in JSON format.

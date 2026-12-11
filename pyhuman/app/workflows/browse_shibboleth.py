@@ -152,10 +152,22 @@ class ShibbolethBrowse(MetricWorkflow):
 
         secure_page_integrity = self.check_integrity()
 
-        search_element = self.driver.driver.find_element(
-            By.XPATH, '/html/body/p')
-        if search_element is None:
-            print("Could not find body paragraph of secured page")
+        # find_element RAISES NoSuchElementException when the selector does not
+        # match; it never returns None, so the guard below could not fire and
+        # the exception escaped to the caller carrying only the selector text.
+        # That is what happened on 2026-12-11: the IdP answered with its error
+        # page ("Login Failure: Pool is empty and connection creation failed"),
+        # this blew up on /html/body/p, and the log said nothing about the page
+        # it had actually been handed. Moodle hit the SAME page in the same run
+        # and named the cause immediately, because it dumps page state. Do the
+        # same here.
+        try:
+            search_element = self.driver.driver.find_element(
+                By.XPATH, '/html/body/p')
+        except Exception as e:
+            print("Could not find body paragraph of secured page: %s"
+                  % str(e).splitlines()[0][:160])
+            self.dump_page_state("secure-page-miss")
             self.log_step_error("secure-page-loaded",
                                 integrity=secure_page_integrity)
             return err
@@ -169,6 +181,7 @@ class ShibbolethBrowse(MetricWorkflow):
                                   integrity=secure_page_integrity)
         else:
             print(f"Login failed with: {search_element.text}")
+            self.dump_page_state("secure-page-unexpected")
             self.log_step_error("secure-page-loaded",
                                 integrity=secure_page_integrity)
 
