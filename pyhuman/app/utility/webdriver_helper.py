@@ -293,10 +293,34 @@ class WebDriverHelper(BaseDriverHelper):
 
     def _resolve_driver_path(self):
         """Driver path, resolved on first browser use rather than at import."""
-        if self._driver_path is None:
-            self._driver_path = (offline_chromedriver()
-                                 or ChromeDriverManager(
-                                     cache_manager=self._cache_manager).install())
+        if self._driver_path is not None:
+            return self._driver_path
+        path = offline_chromedriver()
+        if path is None:
+            # No browser means no driver is worth fetching, and saying so
+            # here is what makes the failure FAST.
+            #
+            # ChromeDriverManager(...).install() downloads from
+            # storage.googleapis.com. Where that host is refused the call
+            # fails in milliseconds, but where it is DROPPED -- which is the
+            # case in the workflow-metrics job container -- it stalls on
+            # unanswered SYNs and retries, and the workflow outlives the
+            # harness's 180 s budget. The test then reports TimeoutExpired,
+            # which says nothing about the real cause and takes three minutes
+            # per workflow to say it.
+            #
+            # A host with no Chrome cannot run a browser workflow no matter
+            # what driver it fetches, so check that first and raise
+            # immediately. The workflow catches this and records a normal
+            # error event, which is exactly the signal the browser-absent
+            # tests exist to observe.
+            if _chrome_major() is None:
+                raise RuntimeError(
+                    "no Chrome/Chromium on PATH: cannot start a browser, so "
+                    "no chromedriver is worth downloading")
+            path = ChromeDriverManager(
+                cache_manager=self._cache_manager).install()
+        self._driver_path = path
         return self._driver_path
 
     @property
