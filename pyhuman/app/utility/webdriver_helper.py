@@ -266,16 +266,44 @@ class WebDriverHelper(BaseDriverHelper):
             print(f"... offline: external hosts refused fast, "
                   f"bypassing {bypass}")
 
-        self._driver_path = (offline_chromedriver()
-                             or ChromeDriverManager(
-                                 cache_manager=cache_manager).install())
+        # Resolve the driver path LAZILY, next to the browser launch.
+        #
+        # ChromeDriverManager(...).install() is a network download, and doing
+        # it in the constructor put network I/O in load(): every browser
+        # workflow's load() is `WebDriverHelper()`, so a host that cannot
+        # reach storage.googleapis.com could not even IMPORT the workflow.
+        # pyhuman then logged "could not load workflow browse_web.py: Could
+        # not reach host. Are you offline?" and emitted nothing at all.
+        #
+        # That is the wrong failure twice over. In CI it defeated
+        # cicd/test_workflow_metrics.py, whose whole job is to prove a browser
+        # workflow REPORTS AN ERROR when it cannot work: a workflow that never
+        # loaded emits no events, and silence is not a scored failure -- the
+        # test rightly refuses to call it a pass. In production it makes the
+        # workflow unloadable on any host with constrained egress, over a file
+        # that is only needed once the browser actually starts.
+        #
+        # The browser launch below was ALREADY lazy; only the path resolution
+        # was left behind. Moving it here means construction touches nothing
+        # external, and the first real use is what fails -- loudly, and as a
+        # recorded workflow error rather than an import that never happened.
+        self._cache_manager = cache_manager
+        self._driver_path = None
         self._driver = None
+
+    def _resolve_driver_path(self):
+        """Driver path, resolved on first browser use rather than at import."""
+        if self._driver_path is None:
+            self._driver_path = (offline_chromedriver()
+                                 or ChromeDriverManager(
+                                     cache_manager=self._cache_manager).install())
+        return self._driver_path
 
     @property
     def driver(self):
         if self._driver is None:
             self._driver = webdriver.Chrome(service=Service(
-                self._driver_path), options=self.options)
+                self._resolve_driver_path()), options=self.options)
             if _offline_base():
                 # Bound the load even with "eager": a subresource that is
                 # still hanging must not outlive the command timeout.
